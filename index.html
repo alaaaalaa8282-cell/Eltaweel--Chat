@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+  <meta charset="UTF-8">
+  <title>Eltawell Chat</title>
+  <style>
+    body { font-family: Arial; background:#f2f2f2; padding:10px }
+    #chat { background:#fff; padding:10px; height:300px; overflow:auto }
+    input, button { margin:5px 0; width:100%; padding:8px }
+    audio { width:100%; margin:5px 0 }
+  </style>
+</head>
+<body>
+
+<h3>كودك:</h3>
+<p id="myId">...</p>
+
+<input id="otherId" placeholder="اكتب كود الشخص اللي هتكلمه">
+<button onclick="startChat()">ابدأ محادثة</button>
+
+<hr>
+
+<div id="chat"></div>
+
+<input id="msg" placeholder="اكتب رسالة">
+<button onclick="sendMsg()">إرسال</button>
+
+<button onclick="startRecord()">🎤 تسجيل صوت</button>
+<button onclick="stopRecord()">⏹ إيقاف</button>
+
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
+
+<script>
+const firebaseConfig = {
+  apiKey: "PUT_YOUR_API_KEY",
+  authDomain: "PUT_YOUR_AUTH_DOMAIN",
+  projectId: "PUT_YOUR_PROJECT_ID",
+  storageBucket: "PUT_YOUR_STORAGE_BUCKET",
+  messagingSenderId: "PUT_YOUR_SENDER_ID",
+  appId: "PUT_YOUR_APP_ID"
+};
+
+firebase.initializeApp(firebaseConfig);
+
+const auth = firebase.auth();
+const db = firebase.firestore();
+const storage = firebase.storage();
+
+let myUid = null;
+let chatId = null;
+let unsubscribe = null;
+
+// تسجيل دخول مجهول (إنتاج)
+auth.signInAnonymously();
+
+auth.onAuthStateChanged(user => {
+  if (user) {
+    myUid = user.uid;
+    document.getElementById("myId").innerText = myUid;
+  }
+});
+
+function startChat() {
+  const otherId = document.getElementById("otherId").value.trim();
+  if (!otherId) {
+    alert("اكتب كود الشخص");
+    return;
+  }
+
+  chatId = myUid < otherId
+    ? myUid + "_" + otherId
+    : otherId + "_" + myUid;
+
+  loadMessages();
+}
+
+function loadMessages() {
+  if (unsubscribe) unsubscribe();
+
+  unsubscribe = db.collection("chats")
+    .doc(chatId)
+    .collection("messages")
+    .orderBy("time")
+    .onSnapshot(snapshot => {
+      const chat = document.getElementById("chat");
+      chat.innerHTML = "";
+      snapshot.forEach(doc => {
+        const data = doc.data();
+        if (data.type === "text") {
+          chat.innerHTML += `<p>${data.text}</p>`;
+        }
+        if (data.type === "audio") {
+          chat.innerHTML += `<audio controls src="${data.url}"></audio>`;
+        }
+      });
+      chat.scrollTop = chat.scrollHeight;
+    });
+}
+
+function sendMsg() {
+  const text = document.getElementById("msg").value;
+  if (!text || !chatId) return;
+
+  db.collection("chats")
+    .doc(chatId)
+    .collection("messages")
+    .add({
+      type: "text",
+      text: text,
+      time: firebase.firestore.FieldValue.serverTimestamp()
+    });
+
+  document.getElementById("msg").value = "";
+}
+
+// تسجيل صوت
+let mediaRecorder;
+let audioChunks = [];
+
+function startRecord() {
+  navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+    mediaRecorder = new MediaRecorder(stream);
+    audioChunks = [];
+    mediaRecorder.start();
+
+    mediaRecorder.ondataavailable = e => {
+      audioChunks.push(e.data);
+    };
+  });
+}
+
+function stopRecord() {
+  if (!mediaRecorder) return;
+
+  mediaRecorder.stop();
+  mediaRecorder.onstop = () => {
+    const blob = new Blob(audioChunks, { type: "audio/webm" });
+    const fileName = Date.now() + ".webm";
+
+    const ref = storage.ref("voices/" + fileName);
+    ref.put(blob).then(snap => {
+      snap.ref.getDownloadURL().then(url => {
+        db.collection("chats")
+          .doc(chatId)
+          .collection("messages")
+          .add({
+            type: "audio",
+            url: url,
+            time: firebase.firestore.FieldValue.serverTimestamp()
+          });
+      });
+    });
+  };
+}
+</script>
+
+</body>
+</html>
